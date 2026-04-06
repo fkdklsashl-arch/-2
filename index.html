@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>人机对战五子棋</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+                   "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: #f3efe7;
+      color: #1f1f1f;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 18px;
+    }
+    .app {
+      width: min(96vw, 920px);
+      background: #fffdfa;
+      border-radius: 20px;
+      box-shadow: 0 14px 36px rgba(0,0,0,.14);
+      padding: 18px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 15px;
+      cursor: pointer;
+      background: #1f1f1f;
+      color: #fff;
+    }
+    button.secondary {
+      background: #d9c7a2;
+      color: #1f1f1f;
+    }
+    .panel {
+      display: grid;
+      grid-template-columns: 1fr 280px;
+      gap: 16px;
+    }
+    .left { min-width: 0; }
+    .right {
+      background: #f8f2e7;
+      border-radius: 16px;
+      padding: 14px;
+      line-height: 1.7;
+      font-size: 14px;
+    }
+    .status {
+      margin-bottom: 12px;
+      background: #f6f1e6;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 16px;
+      line-height: 1.6;
+    }
+    .board-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: auto;
+      padding: 8px;
+      background: #ead7b0;
+      border-radius: 16px;
+    }
+    canvas {
+      display: block;
+      background: #d9b36a;
+      border-radius: 8px;
+      max-width: 100%;
+      height: auto;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.12);
+      touch-action: manipulation;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: #efe2c7;
+      margin-left: 6px;
+    }
+    .winner { color: #9d1f1f; font-weight: 700; }
+    .small { color: #666; font-size: 13px; }
+    ul { padding-left: 18px; margin: 8px 0 0; }
+    @media (max-width: 820px) {
+      .panel { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top">
+      <h1>人机对战五子棋</h1>
+      <div class="controls">
+        <button id="restartBtn">重新开始</button>
+        <button id="undoBtn" class="secondary">悔棋一步</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="left">
+        <div id="status" class="status">正在初始化对局…</div>
+        <div class="board-wrap">
+          <canvas id="board" width="600" height="600"></canvas>
+        </div>
+      </div>
+
+      <div class="right">
+        <div><strong>对局说明</strong></div>
+        <div>这是真正的<span class="tag">人机对战版</span>，不是双人轮流模式。</div>
+        <ul>
+          <li>每局会随机决定谁先手。</li>
+          <li>你和电脑的黑白身份也会自动分配。</li>
+          <li>电脑优先考虑：直接取胜、堵你的必杀、活四/冲四、活三与中腹控制。</li>
+          <li>悔棋会回退一整轮，也就是你和电脑各退一步。</li>
+        </ul>
+        <div style="margin-top:10px;" class="small">
+          这个版本是较强的浏览器启发式 AI，进攻和防守都比较积极，但还不是职业级完全求解引擎。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+    const restartBtn = document.getElementById("restartBtn");
+    const undoBtn = document.getElementById("undoBtn");
+
+    const BOARD_SIZE = 15;
+    const CELL = 40;
+    const PADDING = 20;
+    const EMPTY = 0;
+    const BLACK = 1;
+    const WHITE = 2;
+
+    let board = [];
+    let gameOver = false;
+    let currentPlayer = BLACK;
+    let humanPlayer = BLACK;
+    let aiPlayer = WHITE;
+    let moveHistory = [];
+    let thinking = false;
+    let winnerLine = null;
+
+    function randBool() {
+      return Math.random() < 0.5;
+    }
+
+    function playerName(p) {
+      return p === BLACK ? "黑棋" : "白棋";
+    }
+
+    function isHumanTurn() {
+      return currentPlayer === humanPlayer;
+    }
+
+    function initBoard() {
+      board = Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(EMPTY));
+      gameOver = false;
+      moveHistory = [];
+      winnerLine = null;
+      thinking = false;
+
+      if (randBool()) {
+        humanPlayer = BLACK;
+        aiPlayer = WHITE;
+        currentPlayer = BLACK;
+      } else {
+        humanPlayer = WHITE;
+        aiPlayer = BLACK;
+        currentPlayer = BLACK;
+      }
+
+      draw();
+      updateStatus(
+        `本局随机结果：你执${playerName(humanPlayer)}，电脑执${playerName(aiPlayer)}。` +
+        `${currentPlayer === humanPlayer ? "你先手。" : "电脑先手。"}`
+      );
+
+      if (currentPlayer === aiPlayer) {
+        window.setTimeout(aiMove, 400);
+      }
+    }
+
+    function updateStatus(msg) {
+      if (msg) {
+        statusEl.innerHTML = msg;
+        return;
+      }
+      if (gameOver) return;
+      const turnText = currentPlayer === humanPlayer ? "你的回合" : "电脑思考中…";
+      const roleText = `你执${playerName(humanPlayer)}，电脑执${playerName(aiPlayer)}。`;
+      statusEl.innerHTML = `${roleText}<br>${turnText}`;
+    }
+
+    function drawBoard() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < BOARD_SIZE; i++) {
+        const pos = PADDING + i * CELL;
+
+        ctx.beginPath();
+        ctx.moveTo(PADDING, pos);
+        ctx.lineTo(PADDING + (BOARD_SIZE - 1) * CELL, pos);
+        ctx.strokeStyle = "#6f4d1f";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(pos, PADDING);
+        ctx.lineTo(pos, PADDING + (BOARD_SIZE - 1) * CELL);
+        ctx.stroke();
+      }
+
+      const stars = [[3,3], [11,3], [7,7], [3,11], [11,11]];
+      for (const [x,y] of stars) {
+        ctx.beginPath();
+        ctx.arc(PADDING + x * CELL, PADDING + y * CELL, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "#6f4d1f";
+        ctx.fill();
+      }
+    }
+
+    function drawPiece(x, y, player) {
+      const cx = PADDING + x * CELL;
+      const cy = PADDING + y * CELL;
+      const radius = 16;
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+
+      const gradient = ctx.createRadialGradient(cx - 5, cy - 5, 4, cx, cy, radius);
+      if (player === BLACK) {
+        gradient.addColorStop(0, "#666");
+        gradient.addColorStop(1, "#111");
+      } else {
+        gradient.addColorStop(0, "#fff");
+        gradient.addColorStop(1, "#d8d8d8");
+      }
+
+      ctx.fillStyle = gradient;
+      ctx.fill();
+      ctx.strokeStyle = player === BLACK ? "#000" : "#999";
+      ctx.stroke();
+
+      const last = moveHistory[moveHistory.length - 1];
+      if (last && last.x === x && last.y === y) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.fillStyle = player === BLACK ? "#f5d76e" : "#c0392b";
+        ctx.fill();
+      }
+    }
+
+    function drawWinnerLine() {
+      if (!winnerLine) return;
+      const [x1, y1, x2, y2] = winnerLine;
+      ctx.beginPath();
+      ctx.moveTo(PADDING + x1 * CELL, PADDING + y1 * CELL);
+      ctx.lineTo(PADDING + x2 * CELL, PADDING + y2 * CELL);
+      ctx.strokeStyle = "#d62d20";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    function drawPieces() {
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        for (let x = 0; x < BOARD_SIZE; x++) {
+          if (board[y][x] !== EMPTY) {
+            drawPiece(x, y, board[y][x]);
+          }
+        }
+      }
+    }
+
+    function draw() {
+      drawBoard();
+      drawPieces();
+      drawWinnerLine();
+    }
+
+    function getBoardPosition(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const x = (clientX - rect.left) * scaleX;
+      const y = (clientY - rect.top) * scaleY;
+
+      const gx = Math.round((x - PADDING) / CELL);
+      const gy = Math.round((y - PADDING) / CELL);
+
+      if (gx < 0 || gx >= BOARD_SIZE || gy < 0 || gy >= BOARD_SIZE) return null;
+
+      const cx = PADDING + gx * CELL;
+      const cy = PADDING + gy * CELL;
+      const dx = x - cx;
+      const dy = y - cy;
+      if (Math.sqrt(dx * dx + dy * dy) > CELL * 0.45) return null;
+
+      return { x: gx, y: gy };
+    }
+
+    function inside(x, y) {
+      return x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE;
+    }
+
+    function countDirection(x, y, dx, dy, player) {
+      let count = 0;
+      let nx = x + dx;
+      let ny = y + dy;
+      while (inside(nx, ny) && board[ny][nx] === player) {
+        count++;
+        nx += dx;
+        ny += dy;
+      }
+      return count;
+    }
+
+    function getLineEnd(x, y, dx, dy, player) {
+      let nx = x;
+      let ny = y;
+      while (inside(nx + dx, ny + dy) && board[ny + dy][nx + dx] === player) {
+        nx += dx;
+        ny += dy;
+      }
+      return [nx, ny];
+    }
+
+    function checkWin(x, y, player) {
+      const directions = [[1,0],[0,1],[1,1],[1,-1]];
+      for (const [dx, dy] of directions) {
+        const left = countDirection(x, y, -dx, -dy, player);
+        const right = countDirection(x, y, dx, dy, player);
+        const total = 1 + left + right;
+        if (total >= 5) {
+          const start = getLineEnd(x, y, -dx, -dy, player);
+          const end = getLineEnd(x, y, dx, dy, player);
+          winnerLine = [start[0], start[1], end[0], end[1]];
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function boardIsEmpty() {
+      return moveHistory.length === 0;
+    }
+
+    function hasNeighbor(x, y, dist = 2) {
+      for (let dy = -dist; dy <= dist; dy++) {
+        for (let dx = -dist; dx <= dist; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (inside(nx, ny) && board[ny][nx] !== EMPTY) return true;
+        }
+      }
+      return false;
+    }
+
+    function placePiece(x, y, player) {
+      if (gameOver || board[y][x] !== EMPTY) return false;
+      board[y][x] = player;
+      moveHistory.push({ x, y, player });
+
+      if (checkWin(x, y, player)) {
+        gameOver = true;
+        draw();
+        const who = player === humanPlayer ? "你" : "电脑";
+        updateStatus(`<span class="winner">${who}获胜！</span><br>你执${playerName(humanPlayer)}，电脑执${playerName(aiPlayer)}。点击“重新开始”再来一局。`);
+        return true;
+      }
+
+      if (moveHistory.length === BOARD_SIZE * BOARD_SIZE) {
+        gameOver = true;
+        draw();
+        updateStatus(`<span class="winner">平局！</span> 棋盘已经下满。`);
+        return true;
+      }
+
+      currentPlayer = player === BLACK ? WHITE : BLACK;
+      draw();
+      updateStatus();
+      return true;
+    }
+
+    function undoRound() {
+      if (moveHistory.length === 0 || thinking) return;
+      const steps = Math.min(2, moveHistory.length);
+      for (let i = 0; i < steps; i++) {
+        const last = moveHistory.pop();
+        board[last.y][last.x] = EMPTY;
+      }
+      gameOver = false;
+      winnerLine = null;
+      currentPlayer = humanPlayer;
+      draw();
+      updateStatus();
+    }
+
+    function evaluatePattern(count, openEnds) {
+      if (count >= 5) return 10000000;
+      if (count === 4 && openEnds === 2) return 1000000;
+      if (count === 4 && openEnds === 1) return 150000;
+      if (count === 3 && openEnds === 2) return 30000;
+      if (count === 3 && openEnds === 1) return 5000;
+      if (count === 2 && openEnds === 2) return 1200;
+      if (count === 2 && openEnds === 1) return 200;
+      if (count === 1 && openEnds === 2) return 50;
+      return 0;
+    }
+
+    function scoreMoveAt(x, y, player) {
+      const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+      let totalScore = 0;
+
+      for (const [dx, dy] of dirs) {
+        let count = 1;
+        let openEnds = 0;
+
+        let i = 1;
+        while (inside(x + dx * i, y + dy * i) && board[y + dy * i][x + dx * i] === player) {
+          count++;
+          i++;
+        }
+        if (inside(x + dx * i, y + dy * i) && board[y + dy * i][x + dx * i] === EMPTY) openEnds++;
+
+        i = 1;
+        while (inside(x - dx * i, y - dy * i) && board[y - dy * i][x - dx * i] === player) {
+          count++;
+          i++;
+        }
+        if (inside(x - dx * i, y - dy * i) && board[y - dy * i][x - dx * i] === EMPTY) openEnds++;
+
+        totalScore += evaluatePattern(count, openEnds);
+
+        let line = [];
+        for (let k = -4; k <= 4; k++) {
+          const xx = x + dx * k;
+          const yy = y + dy * k;
+          if (!inside(xx, yy)) line.push(3);
+          else if (xx === x && yy === y) line.push(player);
+          else line.push(board[yy][xx]);
+        }
+        const s = line.join("");
+        if (s.includes(`${EMPTY}${player}${player}${EMPTY}${player}${EMPTY}`) ||
+            s.includes(`${EMPTY}${player}${EMPTY}${player}${player}${EMPTY}`)) {
+          totalScore += 18000;
+        }
+        if (s.includes(`${EMPTY}${player}${player}${player}${EMPTY}`)) {
+          totalScore += 8000;
+        }
+      }
+
+      const center = 7;
+      const dist = Math.abs(x - center) + Math.abs(y - center);
+      totalScore += Math.max(0, 20 - dist);
+
+      return totalScore;
+    }
+
+    function evaluateBoardFor(player) {
+      let score = 0;
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        for (let x = 0; x < BOARD_SIZE; x++) {
+          if (board[y][x] !== EMPTY) continue;
+          if (!hasNeighbor(x, y, 2) && !boardIsEmpty()) continue;
+          score += scoreMoveAt(x, y, player);
+        }
+      }
+      return score;
+    }
+
+    function evaluateOverall() {
+      return evaluateBoardFor(aiPlayer) - evaluateBoardFor(humanPlayer) * 1.05;
+    }
+
+    function getCandidateMoves() {
+      const moves = [];
+      if (boardIsEmpty()) return [{ x: 7, y: 7, score: 0 }];
+
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        for (let x = 0; x < BOARD_SIZE; x++) {
+          if (board[y][x] !== EMPTY) continue;
+          if (!hasNeighbor(x, y, 2)) continue;
+          const attack = scoreMoveAt(x, y, aiPlayer);
+          const defend = scoreMoveAt(x, y, humanPlayer);
+          const combined = attack + defend * 1.15;
+          moves.push({ x, y, score: combined });
+        }
+      }
+
+      moves.sort((a, b) => b.score - a.score);
+      return moves.slice(0, 12);
+    }
+
+    function immediateWinningMove(player) {
+      const candidates = getCandidateMoves();
+      for (const m of candidates) {
+        board[m.y][m.x] = player;
+        winnerLine = null;
+        const win = checkWin(m.x, m.y, player);
+        board[m.y][m.x] = EMPTY;
+        winnerLine = null;
+        if (win) return { x: m.x, y: m.y };
+      }
+      return null;
+    }
+
+    function minimax(depth, alpha, beta, maximizing) {
+      if (depth === 0) return { score: evaluateOverall() };
+
+      const player = maximizing ? aiPlayer : humanPlayer;
+      const candidates = getCandidateMoves();
+      if (!candidates.length) return { score: evaluateOverall() };
+
+      let bestMove = null;
+
+      if (maximizing) {
+        let bestScore = -Infinity;
+        for (const m of candidates) {
+          board[m.y][m.x] = player;
+          winnerLine = null;
+
+          if (checkWin(m.x, m.y, player)) {
+            board[m.y][m.x] = EMPTY;
+            winnerLine = null;
+            return { score: 9000000 + depth, move: { x: m.x, y: m.y } };
+          }
+
+          const result = minimax(depth - 1, alpha, beta, false);
+          board[m.y][m.x] = EMPTY;
+          winnerLine = null;
+
+          if (result.score > bestScore) {
+            bestScore = result.score;
+            bestMove = { x: m.x, y: m.y };
+          }
+          alpha = Math.max(alpha, result.score);
+          if (beta <= alpha) break;
+        }
+        return { score: bestScore, move: bestMove };
+      } else {
+        let bestScore = Infinity;
+        for (const m of candidates) {
+          board[m.y][m.x] = player;
+          winnerLine = null;
+
+          if (checkWin(m.x, m.y, player)) {
+            board[m.y][m.x] = EMPTY;
+            winnerLine = null;
+            return { score: -9000000 - depth, move: { x: m.x, y: m.y } };
+          }
+
+          const result = minimax(depth - 1, alpha, beta, true);
+          board[m.y][m.x] = EMPTY;
+          winnerLine = null;
+
+          if (result.score < bestScore) {
+            bestScore = result.score;
+            bestMove = { x: m.x, y: m.y };
+          }
+          beta = Math.min(beta, result.score);
+          if (beta <= alpha) break;
+        }
+        return { score: bestScore, move: bestMove };
+      }
+    }
+
+    function chooseBestMove() {
+      let move = immediateWinningMove(aiPlayer);
+      if (move) return move;
+
+      move = immediateWinningMove(humanPlayer);
+      if (move) return move;
+
+      if (moveHistory.length <= 1) {
+        const openings = [
+          { x: 7, y: 7 }, { x: 7, y: 6 }, { x: 6, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 8 },
+          { x: 6, y: 6 }, { x: 8, y: 8 }, { x: 6, y: 8 }, { x: 8, y: 6 }
+        ].filter(p => board[p.y][p.x] === EMPTY);
+        if (openings.length) {
+          return openings[Math.floor(Math.random() * Math.min(openings.length, 3))];
+        }
+      }
+
+      const result = minimax(2, -Infinity, Infinity, true);
+      if (result.move) return result.move;
+
+      const fallback = getCandidateMoves();
+      return fallback.length ? { x: fallback[0].x, y: fallback[0].y } : { x: 7, y: 7 };
+    }
+
+    function aiMove() {
+      if (gameOver || currentPlayer !== aiPlayer) return;
+      thinking = true;
+      updateStatus(`你执${playerName(humanPlayer)}，电脑执${playerName(aiPlayer)}。<br>电脑正在思考…`);
+
+      window.setTimeout(() => {
+        const move = chooseBestMove();
+        thinking = false;
+        placePiece(move.x, move.y, aiPlayer);
+      }, 220);
+    }
+
+    canvas.addEventListener("click", (e) => {
+      if (gameOver || !isHumanTurn() || thinking) return;
+      const pos = getBoardPosition(e.clientX, e.clientY);
+      if (!pos) return;
+      if (board[pos.y][pos.x] !== EMPTY) return;
+
+      placePiece(pos.x, pos.y, humanPlayer);
+      if (!gameOver && currentPlayer === aiPlayer) {
+        aiMove();
+      }
+    });
+
+    restartBtn.addEventListener("click", initBoard);
+    undoBtn.addEventListener("click", undoRound);
+
+    initBoard();
+  </script>
+</body>
+</html>
